@@ -4,6 +4,7 @@ Agent skills for GitHub work. Each is a folder with a `SKILL.md` that Claude Cod
 
 | Skill | What it does |
 |---|---|
+| [`simple-factory`](simple-factory/SKILL.md) | Run one GitHub or Entire task with project templates, agent handoffs and revision checks |
 | [`github-flow`](github-flow/SKILL.md) | Take an independent change from a fresh branch through review, checks and safe cleanup |
 | [`git-flow`](git-flow/SKILL.md) | Choose the development, promotion, isolated release or urgent hotfix route and track each destination |
 | [`commit`](commit/SKILL.md) | Writes commits and merge messages with one logical change, a subject that stands alone, a body that says why, and trailers |
