@@ -34,4 +34,10 @@ Read the target's instructions, active issue form and PR template on its task ba
 - For a rotation decision, compare completed passes for the same job type. Link repeated agent-caused rework and distinguish it from changed requirements or infrastructure failures. Respect a maintainer's pause for that agent and job type on the next assignment.
 - When configuring an authorised board, reuse its issue intake and closure workflows. Use the real production deployment failure event for incident intake. Identify an open incident by repository, production environment and failing deploy job. Create one issue using the bug form, or append the new attempt link to the existing issue. Deduplicate redeliveries by run and attempt, and serialize concurrent updates for that incident. Keep PR check failures on the PR. An agent invocation can process observed events; ongoing monitoring requires a configured workflow.
 
+## Learn from a run
+
+Keep ordinary job history in its issue or Trail. When a surprising failure, near miss, or useful success could change a future decision, add a short, redacted case to the project's private review corpus: what the agent could see, the expected action and why, and the observed outcome when known. Link the original receipt where access permits. Reuse or revise an equivalent case. Keep client material in its own project.
+
+Use the [starter cases](references/review-cases.md) when evaluating a workflow change or comparing agents. Give each agent only the same input, record its first decision, then compare with the expected result. Record agent, model when known, and skill revision. Replay the affected cases before adopting a rule change. Propose the smallest change supported by the evidence and record the maintainer's decision. Consult cases on demand.
+
 Example invocation: “Use Simple Factory on issue 42. Reuse any existing PR or Trail. Stop at a tested diff.”
