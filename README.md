@@ -18,6 +18,7 @@ Agent skills for GitHub work. Each is a folder with a `SKILL.md` that Claude Cod
 | [`discussions`](discussions/SKILL.md) | Writes Discussions announcements, proposals, questions, answers and category forms |
 | [`repo-docs`](repo-docs/SKILL.md) | Lays out a docs folder or wiki, writes each page from its type's template, and checks links and freshness |
 | [`repo-standards`](repo-standards/SKILL.md) | Audits a repo against these skills and installs the templates, forms and blocking CI check that enforce them |
+| [`e2b-sandbox`](e2b-sandbox/SKILL.md) | Runs a build or test in a clean E2B sandbox, billed to the right home's workspace, with the key kept outside the sandbox |
 
 ## Repository workflow
 
