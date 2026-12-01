@@ -83,7 +83,11 @@ export function secretLikePaths(paths, allow = []) {
  * file you have checked holds none (a test fixture, for example).
  */
 export async function uploadGitArchive(sbx, repoDir, rev, dest = "/home/user/app", { allow = [] } = {}) {
-  const tracked = execFileSync("git", ["-C", repoDir, "ls-tree", "-r", "-z", "--name-only", rev], { encoding: "utf8" })
+  // A large repository lists more than the 1 MB of output execFileSync allows by default.
+  const tracked = execFileSync("git", ["-C", repoDir, "ls-tree", "-r", "-z", "--name-only", rev], {
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  })
     .split("\0")
     .filter(Boolean);
   const risky = secretLikePaths(tracked, allow);
