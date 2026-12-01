@@ -7,7 +7,17 @@
 //   node e2b.mjs cost --minutes <n> [--vcpu 2] [--gib 4]   most a run can cost at list price
 //
 // Config lives in $E2B_SKILL_CONFIG or ~/.config/e2b: homes.json, and <home>/api_key (mode 600).
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 
@@ -70,9 +80,19 @@ export function writeKey(home, key, dir = configDir()) {
   const value = key.trim();
   if (!value) throw new Error("no key entered");
   const file = keyPath(home, dir);
-  mkdirSync(join(dir, home), { recursive: true, mode: 0o700 });
-  writeFileSync(file, value, { mode: 0o600 });
-  chmodSync(file, 0o600);
+  const folder = join(dir, home);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if (process.platform !== "win32") chmodSync(folder, 0o700);
+  // A fresh private file, then a rename over the old key: an old file's loose mode never
+  // applies to the new value, and a failure leaves the old key in place.
+  const temp = join(folder, `.api_key.${process.pid}.${Date.now()}`);
+  try {
+    writeFileSync(temp, value, { mode: 0o600, flag: "wx" });
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
   return { file, length: value.length };
 }
 

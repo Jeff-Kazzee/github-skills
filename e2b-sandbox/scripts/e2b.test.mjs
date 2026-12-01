@@ -62,6 +62,22 @@ test("a stored key is private, trimmed, and read back", { skip: process.platform
   }
 });
 
+test("replacing a key never reuses a loose file or folder mode", { skip: process.platform === "win32" }, () => {
+  const dir = scratch();
+  try {
+    mkdirSync(join(dir, "personal"), { mode: 0o755 });
+    execFileSync("chmod", ["755", join(dir, "personal")]);
+    writeFileSync(keyPath("personal", dir), "e2b_old", { mode: 0o644 });
+    execFileSync("chmod", ["644", keyPath("personal", dir)]);
+    const { file } = writeKey("personal", "e2b_new", dir);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal(statSync(join(dir, "personal")).mode & 0o777, 0o700);
+    assert.equal(readKey("personal", dir), "e2b_new");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("set-key stores piped input without printing it", { skip: process.platform === "win32" }, () => {
   const dir = scratch();
   try {

@@ -74,6 +74,9 @@ await withSandbox(Sandbox, { home: "personal", minutes: 30 }, async (sbx) => {
 
 - One sandbox per run, with the limit you priced. `withSandbox` kills it in `finally`.
 - Code goes in by `git archive` of the exact commit: no Git token in the sandbox.
+  `uploadGitArchive` refuses a commit that tracks a credential-looking file such as
+  `.env.production` or a `.pem`. Pass `allow` only for a file you have read and know
+  holds no credential.
 - Only test-only credentials enter the sandbox, written there by the runner. Production
   keys, `.env` files and any key that can also reach production stay out.
 - Run it detached (`setsid nohup node runner.mjs > runner.log 2>&1 &`) and wait on the
