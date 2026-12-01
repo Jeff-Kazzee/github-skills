@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { costCeiling, keyPath, readKey, resolveHome, withPath, writeKey } from "./e2b.mjs";
+import { costCeiling, formatCeiling, keyPath, readKey, resolveHome, withPath, writeKey } from "./e2b.mjs";
 
 const script = fileURLToPath(new URL("./e2b.mjs", import.meta.url));
 const scratch = () => mkdtempSync(join(tmpdir(), "e2b-skill-test-"));
@@ -97,6 +97,14 @@ test("the cost ceiling uses the per-second list price", () => {
   // 2 vCPU and 4 GiB for 30 minutes: (2 x 0.000014 + 4 x 0.0000045) x 1800 = 0.0828
   assert.equal(costCeiling({ minutes: 30 }).toFixed(4), "0.0828");
   assert.equal(costCeiling({ minutes: 60, vcpu: 1, gib: 1 }).toFixed(4), "0.0666");
+});
+
+test("the shown ceiling rounds up to the next cent, never down", () => {
+  assert.equal(formatCeiling(costCeiling({ minutes: 1 })), "$0.01"); // 0.00276
+  assert.equal(formatCeiling(costCeiling({ minutes: 5 })), "$0.02"); // 0.0138
+  assert.equal(formatCeiling(costCeiling({ minutes: 30 })), "$0.09"); // 0.0828
+  assert.equal(formatCeiling(0.05), "$0.05"); // an exact cent stays put
+  assert.equal(formatCeiling(0), "$0.00");
 });
 
 test("each sandbox command gets the sandbox's own Node first on PATH", () => {

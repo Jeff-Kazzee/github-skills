@@ -81,6 +81,13 @@ export function costCeiling({ minutes, vcpu = 2, gib = 4 }) {
   return (vcpu * RATES.vcpuPerSecond + gib * RATES.gibPerSecond) * minutes * 60;
 }
 
+/** The ceiling in dollars and cents, rounded up, so credit checked against it always covers the run. */
+export function formatCeiling(dollars) {
+  // Whole thousandths of a cent first, so float noise such as 0.0500000001 is not rounded up.
+  const thousandthsOfCents = Math.round(dollars * 1e5);
+  return `$${(Math.ceil(thousandthsOfCents / 1000) / 100).toFixed(2)}`;
+}
+
 /** Puts a Node install first on PATH. Sandbox commands ignore an `envs` PATH, so prefix each one. */
 export function withPath(command, nodeDir = "/opt/node") {
   return `export PATH=${nodeDir}/bin:$PATH; ${command}`;
@@ -150,7 +157,7 @@ async function main(args) {
       if (!(minutes > 0)) throw new Error("usage: cost --minutes <n> [--vcpu 2] [--gib 4]");
       const vcpu = Number(option(args, "vcpu", 2));
       const gib = Number(option(args, "gib", 4));
-      console.log(`At most $${costCeiling({ minutes, vcpu, gib }).toFixed(2)} for ${minutes} min at ${vcpu} vCPU and ${gib} GiB (list price).`);
+      console.log(`At most ${formatCeiling(costCeiling({ minutes, vcpu, gib }))} for ${minutes} min at ${vcpu} vCPU and ${gib} GiB (list price).`);
       return 0;
     }
     default:
