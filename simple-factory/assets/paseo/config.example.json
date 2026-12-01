@@ -1,0 +1,35 @@
+{
+  "worktree_root": "/path/to/worktrees",
+  "repos": {
+    "example-org/example-repo": {
+      "checkout": "/path/to/checkout",
+      "project": {
+        "owner": "example-org",
+        "number": 1
+      },
+      "base": "dev",
+      "ready_statuses": [
+        "Todo"
+      ],
+      "blocked_labels": [
+        "blocked",
+        "on hold"
+      ],
+      "ownership_reconciled": false,
+      "serialize_repo": true,
+      "verification": {
+        "answer_key_required": false,
+        "instructions": "Follow the repository's independent verification contract."
+      },
+      "roles": {
+        "builder": [
+          "codex/gpt-6.2-sol"
+        ],
+        "verifier": [
+          "claude/claude-sonnet-4-6"
+        ]
+      },
+      "holds": {}
+    }
+  }
+}

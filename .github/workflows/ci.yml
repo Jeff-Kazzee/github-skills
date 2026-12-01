@@ -30,6 +30,9 @@ jobs:
       - name: Node tests
         shell: bash
         run: node --test ./*/scripts/*.test.mjs
+      - name: Factory orchestration fixtures
+        if: runner.os == 'Linux'
+        run: python -B -m unittest discover -s simple-factory/assets/paseo/tests -v
       - name: pr-wait tests
         shell: bash
         working-directory: babysit-pr/scripts
