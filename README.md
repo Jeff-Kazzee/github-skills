@@ -22,7 +22,7 @@ Agent skills for GitHub work. Each is a folder with a `SKILL.md` that Claude Cod
 
 ## Repository workflow
 
-This repository uses the lightweight development and production route. Start a fresh `task/<id>-<slug>` from `origin/dev` and target `dev`. Use the GitHub flow skill for the PR and the Git flow promotion route from `dev` to `prod`. Follow the existing PR template, review gate and exact-text approval requirement. Every merge needs Jeff's approval of the checked head.
+This repository has one long-lived branch, `main`. Start a fresh `task/<id>-<slug>` from `origin/main` and open a PR into `main` with the GitHub flow skill. There is no `dev` branch and no promotion step. Follow the existing PR template, review gate and exact-text approval requirement. Every merge needs Jeff's approval of the checked head.
 
 ## Install
 
