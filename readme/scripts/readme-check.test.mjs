@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { lint, online, quickStartCommands, quickStartScript, runQuickStart, urls } from './readme-check.mjs'
+import { lint, online, quickStartCommands, quickStartScript, repoIdentities, reuseCheckout, runQuickStart, urls } from './readme-check.mjs'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64')
 const dirs = []
@@ -313,6 +313,14 @@ test('online probes an autolink with its character references decoded', async ()
   assert.deepEqual(urls('<https://x.test/q?a=1&#38;b=2&#x26;c=3&AMP;d=4>').links, ['https://x.test/q?a=1&b=2&c=3&d=4'])
 })
 
+test('online probes an HTML href and src with their character references decoded', async () => {
+  const text = live().replace('## Documentation', [`<a href="${base}/page?a=1&amp;b=2">page</a>`, `<img src="${base}/shot.svg?a=1&amp;b=2" alt="shot" />`, '', '## Documentation'].join('\n'))
+  assert.deepEqual(await online(text, repoDir()), [])
+  const found = urls('<a href="https://x.test/q?a=1&amp;b=2"><img src="https://x.test/i.png?a=1&#38;b=2" /></a>')
+  assert.deepEqual(found.links, ['https://x.test/q?a=1&b=2'])
+  assert.deepEqual(found.images, ['https://x.test/i.png?a=1&b=2'])
+})
+
 test('online rejects a local asset outside the repository', async () => {
   const outer = fresh()
   const dir = repoDir(join(outer, 'repo'))
@@ -320,6 +328,22 @@ test('online rejects a local asset outside the repository', async () => {
   writeFileSync(join(outer, 'secret.png'), PNG)
   for (const link of ['%2e%2e/secret.png', '../secret.png']) {
     assert.match((await online(live().replace('docs/demo.png', link), dir)).join(), /outside the repository/)
+  }
+})
+
+test('online resolves a root-relative link against the repository root', async () => {
+  const outer = fresh()
+  const root = join(outer, 'repo')
+  mkdirSync(join(root, '.git'), { recursive: true })
+  writeFileSync(join(root, 'LICENSE'), 'x')
+  writeFileSync(join(outer, 'secret.png'), PNG)
+  const dir = repoDir(join(root, 'docs'))
+  rmSync(join(dir, 'LICENSE'))
+  const withLink = link => live().replace('href="LICENSE"', 'href="../LICENSE"').replace('(LICENSE)', '(../LICENSE)').replace('## Documentation', [`[License](${link})`, '', '## Documentation'].join('\n'))
+  for (const link of ['/LICENSE', '/%4CICENSE', '../LICENSE']) assert.deepEqual(await online(withLink(link), dir, root), [], link)
+  assert.match((await online(withLink('/NOTICE'), dir, root)).join(), /missing file \/NOTICE/)
+  for (const link of ['/../secret.png', '/%2e%2e/secret.png']) {
+    assert.match((await online(withLink(link), dir, root)).join(), /outside the repository/, link)
   }
 })
 
@@ -410,6 +434,84 @@ test('the quick start still stops at the first failure that is not SIGPIPE', () 
     const text = good().replace(['echo built > out.txt', 'test -f out.txt'].join('\n'), () => script)
     assert.match(runQuickStart(text, source).join(), /failed on a fresh clone, exit 1:/, script)
   }
+})
+
+// The README's own clone of its public URL, as a bare repo, and a branch checkout that differs from it.
+const publicRepo = () => {
+  const bare = join(fresh(), 'lantern.git')
+  execFileSync('git', ['clone', '-q', '--bare', repo('public'), bare], { stdio: 'pipe' })
+  return bare
+}
+const branchWithout = file => {
+  const dir = repo('one')
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: dir, stdio: 'pipe' })
+  git('rm', '-q', file)
+  writeFileSync(join(dir, 'branch.txt'), 'branch')
+  git('add', '.')
+  git('commit', '-qm', 'branch')
+  return dir
+}
+
+test('a quick start that clones and enters the repo runs in the checkout under test', () => {
+  const remote = publicRepo().replace(/\\/g, '/')
+  const broken = branchWithout('setup.txt')
+  execFileSync('git', ['remote', 'add', 'origin', remote], { cwd: broken, stdio: 'pipe' })
+  for (const steps of [`git clone ${remote}\ncd lantern`, `git clone --depth 1 ${remote} demo && cd demo/`, `$ git clone ${remote} "demo"\n$ cd ./demo`]) {
+    const text = good().replace('echo built > out.txt\ntest -f out.txt', () => `${steps}\ntest -f branch.txt`)
+    assert.deepEqual(runQuickStart(text, broken), [], steps)
+    const needsSetup = good().replace('echo built > out.txt\ntest -f out.txt', () => `${steps}\ntest -f setup.txt`)
+    assert.match(runQuickStart(needsSetup, broken).join(), /failed on a fresh clone/, steps)
+  }
+})
+
+test('a quick start that clones and enters a folder below the repo runs there in the checkout under test', () => {
+  const published = repo('public')
+  const git = (dir, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: dir, stdio: 'pipe' })
+  mkdirSync(join(published, 'examples'))
+  writeFileSync(join(published, 'examples', 'required.txt'), 'x')
+  writeFileSync(join(published, 'examples', 'keep.txt'), 'x')
+  git(published, 'add', '.')
+  git(published, 'commit', '-qm', 'examples')
+  const remote = join(fresh(), 'lantern.git')
+  execFileSync('git', ['clone', '-q', '--bare', published, remote], { stdio: 'pipe' })
+  const candidate = fresh()
+  execFileSync('git', ['clone', '-q', published, candidate], { stdio: 'pipe' })
+  git(candidate, 'rm', '-q', 'examples/required.txt')
+  git(candidate, 'commit', '-qm', 'drop required')
+  git(candidate, 'remote', 'set-url', 'origin', remote)
+  for (const cd of ['cd demo/examples', 'cd ./demo/examples', 'cd demo/examples/']) {
+    const steps = `git clone ${remote.replace(/\\/g, '/')} demo\n${cd}`
+    const quick = check => good().replace('echo built > out.txt\ntest -f out.txt', () => `${steps}\n${check}`)
+    assert.match(runQuickStart(quick('test -f required.txt'), candidate).join(), /failed on a fresh clone/, cd)
+    assert.deepEqual(runQuickStart(quick('test -f keep.txt && test ! -e demo'), candidate), [], cd)
+  }
+})
+
+test('a clone of the repository under test is reused under any spelling of its URL', () => {
+  const checkout = repo('one')
+  execFileSync('git', ['remote', 'add', 'upstream', 'https://GitHub.com/Owner/Lantern.git'], { cwd: checkout, stdio: 'pipe' })
+  const ids = repoIdentities(checkout)
+  for (const url of ['git@github.com:owner/lantern.git', 'https://github.com/owner/lantern/', 'ssh://git@GitHub.com:22/Owner/lantern', 'https://github.com/OWNER/lantern.git']) {
+    assert.equal(reuseCheckout(`git clone ${url}\ncd lantern\nls`, ids), 'true\ntrue\nls', url)
+  }
+  assert.equal(reuseCheckout('git clone git@github.com:owner/lantern.git\ncd lantern', repoIdentities('https://github.com/owner/lantern')), 'true\ntrue')
+  for (const url of ['git@github.com:owner/fixtures.git', 'https://github.com/other/lantern', 'https://gitlab.com/owner/lantern']) {
+    assert.equal(reuseCheckout(`git clone ${url}\ncd lantern`, ids), `git clone ${url}\ncd lantern`, url)
+  }
+  assert.equal(reuseCheckout('git clone https://github.com/owner/lantern\ncd lantern'), 'git clone https://github.com/owner/lantern\ncd lantern')
+})
+
+test('a quick start that clones and enters another repository runs in that repository', () => {
+  const fixtures = repo('fixtures')
+  writeFileSync(join(fixtures, 'fixture.txt'), 'x')
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', 'add', '.'], { cwd: fixtures, stdio: 'pipe' })
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-qm', 'fixture'], { cwd: fixtures, stdio: 'pipe' })
+  const other = join(fresh(), 'fixtures.git')
+  execFileSync('git', ['clone', '-q', '--bare', fixtures, other], { stdio: 'pipe' })
+  const project = branchWithout('setup.txt')
+  execFileSync('git', ['remote', 'add', 'origin', publicRepo()], { cwd: project, stdio: 'pipe' })
+  const steps = `git clone ${other.replace(/\\/g, '/')} fx\ncd fx\ntest -f fixture.txt\ntest ! -e branch.txt`
+  assert.deepEqual(runQuickStart(good().replace('echo built > out.txt\ntest -f out.txt', () => steps), project), [])
 })
 
 test('the checker runs when started through a symlinked skill folder', t => {

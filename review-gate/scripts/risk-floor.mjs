@@ -65,6 +65,32 @@ function repoRules(repo, base) {
   }
 }
 
+// The status checks the base branch requires, from its rulesets and from classic branch protection
+// together. A repo can require checks through either, so a check named in only one of them still has to
+// pass. Either read failing for any reason but 404 or the plan limit stops the check, so a requirement
+// that cannot be read is never reported as met.
+function requiredContexts(repo, base) {
+  const ruled = optional(() => pages(`repos/${repo}/rules/branches/${base}?per_page=100`), [], repo)
+    .filter(rule => rule.type === 'required_status_checks')
+    .flatMap(rule => rule.parameters?.required_status_checks ?? [])
+    .map(check => check.context)
+  const classic = optional(() => JSON.parse(gh('api', `repos/${repo}/branches/${base}/protection/required_status_checks`)), {}, repo)
+  const named = [...ruled, ...(classic.contexts ?? []), ...(classic.checks ?? []).map(check => check.context)]
+  return [...new Set(named.filter(Boolean))]
+}
+
+// Every legacy status on the commit, from every page, because GitHub sends 30 a page and a failure on a
+// later page still counts. GitHub's combined state counts too, so a failure or pending status cannot pass
+// unseen, and a count short of the total stops the check.
+function commitStatuses(repo, head) {
+  const all = JSON.parse(gh('api', '--paginate', '--slurp', `repos/${repo}/commits/${head}/status?per_page=100`))
+  const statuses = all.flatMap(page => page.statuses ?? [])
+  const total = all[0]?.total_count ?? 0
+  if (statuses.length < total) throw new Error(`saw ${statuses.length} of ${total} commit statuses`)
+  const state = all[0]?.state
+  return total && state !== 'success' ? [...statuses, { context: 'combined commit status', state }] : statuses
+}
+
 function view(number, repo) {
   return JSON.parse(gh('pr', 'view', number, '-R', repo, '--json',
     'baseRefName,headRefName,headRefOid,author,isCrossRepository,isDraft,changedFiles'))
@@ -82,8 +108,8 @@ async function main([number, flag, repo]) {
   if (files.length !== pr.changedFiles) throw new Error(`saw ${files.length} of ${pr.changedFiles} changed files`)
   const checks = pages(`repos/${repo}/commits/${head}/check-runs?per_page=100`, 'check_runs')
   const runs = pages(`repos/${repo}/actions/runs?head_sha=${head}&per_page=100`, 'workflow_runs')
-  const statuses = JSON.parse(gh('api', `repos/${repo}/commits/${head}/status`)).statuses
-  const contexts = optional(() => JSON.parse(gh('api', `repos/${repo}/branches/${pr.baseRefName}/protection/required_status_checks`)).contexts, [], repo)
+  const statuses = commitStatuses(repo, head)
+  const contexts = requiredContexts(repo, pr.baseRefName)
   const rules = repoRules(repo, pr.baseRefName)
   const result = floor({
     files,
@@ -93,7 +119,10 @@ async function main([number, flag, repo]) {
     ci: ciState(checks, runs, { required: rules.required, statuses, contexts }),
     extra: rules.extra,
   })
-  if (view(number, repo).headRefOid !== head) throw new Error(`the head moved from ${head.slice(0, 7)} during this check`)
+  // The rules come from the base branch, so a retarget during the check makes them the wrong rules.
+  const now = view(number, repo)
+  if (now.headRefOid !== head) throw new Error(`the head moved from ${head.slice(0, 7)} during this check`)
+  if (now.baseRefName !== pr.baseRefName) throw new Error(`the base changed from ${pr.baseRefName} to ${now.baseRefName} during this check`)
   console.log(`PR #${number} at ${head}: level ${result.level}, ${result.ready ? 'nothing blocks it' : 'blocked'}`)
   for (const line of [...result.reasons, ...result.blockers]) console.log(`- ${line}`)
   console.log('Merge approval stays with Jeff at every level.')
