@@ -69,13 +69,15 @@ export function urls(text, definedIn = text) {
   const targets = referenceTargets(definedIn)
   const imageRefs = [...plain.matchAll(/!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g)].map(m => (m[2] || m[1]).toLowerCase())
   const images = [
-    ...[...plain.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g), ...plain.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)].map(m => m[1]),
+    ...[...plain.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)].map(m => m[1]),
+    // An HTML attribute, like an autolink, can carry a character reference such as &amp;.
+    ...[...plain.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)].map(m => unescapeEntities(m[1])),
     ...imageRefs.flatMap(ref => (targets.has(ref) ? [targets.get(ref)] : [])),
   ]
   const linkRefs = [...plain.matchAll(/(?<!!)\[([^\]]+)\](?:\[([^\]]*)\]|(?![(:\[]))/g)].map(m => (m[2] || m[1]).toLowerCase())
   const links = [
-    ...[...plain.matchAll(/\]\(\s*<?([^)\s>]+)/g), ...plain.matchAll(/\bhref="([^"]+)"/g)].map(m => m[1]),
-    ...[...plain.matchAll(/<(https?:\/\/[^\s>]+)>/g)].map(m => unescapeEntities(m[1])),
+    ...[...plain.matchAll(/\]\(\s*<?([^)\s>]+)/g)].map(m => m[1]),
+    ...[...plain.matchAll(/\bhref="([^"]+)"/g), ...plain.matchAll(/<(https?:\/\/[^\s>]+)>/g)].map(m => unescapeEntities(m[1])),
     ...linkRefs.flatMap(ref => (targets.has(ref) ? [targets.get(ref)] : [])),
     ...[...referenceTargets(text).values()].filter(url => !images.includes(url)),
     ...[...withoutCode(text).matchAll(/<!--\s*source:\s*(\S+)\s*-->/g)].map(m => m[1]),
@@ -295,7 +297,9 @@ export async function online(text, dir, root = repoRoot(dir)) {
       if (failure) problems.push(`${url}: ${failure}`)
     } else if (!/^(mailto:|tel:)/i.test(url)) {
       const [target, fragment] = url.split('#')
-      const path = join(dir, decode(target.split('?')[0]))
+      // GitHub resolves a link that starts with / from the repository root, not the README's folder.
+      const local = decode(target.split('?')[0])
+      const path = local.startsWith('/') ? join(root, local) : join(dir, local)
       if (outside(path)) problems.push(`${url}: outside the repository`)
       else if (!existsSync(path)) problems.push(`missing file ${url}`)
       else if (images.includes(url) && !looksLikeImage(readFileSync(path))) problems.push(`${url}: not a valid image`)
@@ -333,12 +337,109 @@ const STOP_ON_FAILURE = [
   '',
 ].join('\n')
 
+const unquote = word => word.replace(/^(['"])(.*)\1$/, '$2')
+const folder = path => unquote(path).replace(/^\.\//, '').replace(/\/+$/, '')
+// git clone options that take the next word as their value.
+const CLONE_VALUE = /^(-b|--branch|--depth|-o|--origin|-c|--config|--reference|--reference-if-able|-j|--jobs|-u|--upload-pack|--template|--separate-git-dir|--shallow-since|--shallow-exclude)$/
+
+// One spelling for every way to name a repository: host/owner/repo for https, ssh and
+// git@host:owner/repo, or the absolute path for a local repo, lowercased, with no .git or trailing slash.
+export function repoId(url) {
+  const raw = unquote(url.trim())
+  let id
+  const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)(.+)$/.exec(raw)
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(raw)) {
+    let parsed
+    try { parsed = new URL(raw) } catch { return null }
+    id = parsed.protocol === 'file:' ? resolve(fileURLToPath(parsed)) : `${parsed.hostname}${decode(parsed.pathname)}`
+  } else if (scp && !/^[a-z]$/i.test(scp[1])) {
+    id = `${scp[1]}/${scp[2]}`
+  } else {
+    id = resolve(raw)
+  }
+  return id.replace(/\\/g, '/').replace(/\/+$/, '').replace(/\.git$/, '').replace(/\/+$/, '').toLowerCase()
+}
+
+// Every id the repository under test goes by: the --clone source and, for a local checkout, its remotes.
+export function repoIdentities(source) {
+  const ids = new Set()
+  const add = url => { const id = repoId(url); if (id) ids.add(id) }
+  add(source)
+  let local = source
+  if (/^file:\/\//i.test(source)) {
+    try { local = fileURLToPath(source) } catch { local = null }
+  }
+  if (local && existsSync(local)) {
+    try {
+      const remotes = execFileSync('git', ['-C', local, 'remote', '-v'], { stdio: 'pipe', encoding: 'utf8' })
+      for (const line of remotes.split('\n')) if (line.trim()) add(line.split(/\s+/)[1])
+    } catch {}
+  }
+  return ids
+}
+
+// The URL and folder of a top-level `git clone` step, or null when the step is something else.
+function cloneStep(step) {
+  const words = step.trim().split(/\s+/)
+  if (words[0] !== 'git' || words[1] !== 'clone') return null
+  const args = []
+  for (let i = 2; i < words.length; i++) {
+    if (CLONE_VALUE.test(words[i])) i++
+    else if (!words[i].startsWith('-')) args.push(unquote(words[i]))
+  }
+  if (!args.length) return null
+  return { url: args[0], folder: folder(args[1] ?? args[0].replace(/[\\/]+$/, '').split(/[\\/:]/).at(-1).replace(/\.git$/, '')) }
+}
+
+// A quick start that clones the repo and enters it would test a second checkout of the
+// remote default branch, not the one passed to --clone. Each `git clone` of the repository under
+// test (ids from repoIdentities) that a later
+// `cd` enters becomes a no-op. A `cd` into the folder becomes a no-op too, and a `cd` into a
+// path below it enters that path in the checkout under test, so the rest runs there.
+// A clone of any other repository, or one whose URL names no known id, runs as written.
+export function reuseCheckout(script, ids = new Set()) {
+  const ours = step => {
+    const clone = cloneStep(step)
+    return clone && ids.has(repoId(clone.url)) ? clone.folder : null
+  }
+  // The cloned folder a cd target is in, and the path below it, or null.
+  const within = (target, folders) => {
+    const path = folder(target)
+    const top = [...folders].find(name => path === name || path.startsWith(`${name}/`))
+    return top === undefined ? null : { top, rest: path.slice(top.length + 1) }
+  }
+  const lines = scriptLines(script)
+  const steps = lines.map(({ line, data }) => (data ? [] : line.split('&&')))
+  const cloned = new Set()
+  const entered = new Set()
+  for (const parts of steps) {
+    for (const part of parts) {
+      const made = ours(part)
+      if (made) cloned.add(made)
+      const cd = /^\s*cd\s+(\S+)\s*$/.exec(part)
+      const inside = cd && within(cd[1], cloned)
+      if (inside) entered.add(inside.top)
+    }
+  }
+  if (!entered.size) return script
+  return lines.map(({ line, data }, index) => {
+    if (data) return line
+    return steps[index].map(part => {
+      const cd = /^(\s*)cd\s+(\S+)(\s*)$/.exec(part)
+      const inside = cd && within(cd[2], entered)
+      if (inside?.rest) return `${cd[1]}cd ${inside.rest}${cd[3]}`
+      if (inside || entered.has(ours(part))) return `${/^\s*/.exec(part)[0]}true${/\s*$/.exec(part)[0]}`
+      return part
+    }).join('&&')
+  }).join('\n')
+}
+
 export function runQuickStart(text, source, timeoutMs = 300000) {
   const dir = mkdtempSync(join(tmpdir(), 'readme-clone-'))
   try {
     execFileSync('git', ['clone', '--quiet', '--depth', '1', source, dir], { stdio: 'pipe' })
     // The last line keeps its own status, as the script's exit code, unless it is a forgiven SIGPIPE pipeline.
-    const script = `${STOP_ON_FAILURE}${quickStartScript(text)}\n__readme_check_end "$?" "\${PIPESTATUS[@]}"\n`
+    const script = `${STOP_ON_FAILURE}${reuseCheckout(quickStartScript(text), repoIdentities(source))}\n__readme_check_end "$?" "\${PIPESTATUS[@]}"\n`
     const shell = existsSync(GIT_BASH) ? GIT_BASH : 'bash'
     const run = spawnSync(shell, ['-c', script], { cwd: dir, stdio: 'pipe', timeout: timeoutMs, encoding: 'utf8' })
     if (run.status === 0) return []
