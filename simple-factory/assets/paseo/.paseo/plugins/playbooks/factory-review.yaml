@@ -1,0 +1,37 @@
+title: Factory exact-head review
+description: Independently verify a pinned Builder commit for one existing Factory claim.
+hidden: true
+permissions: { on_request: escalate }
+gates: { on_behalf: deny }
+workspace: { archive: never, archive_with_run: false }
+manager:
+  prompt: |
+    Use the factory.py CLI from the tool checkout. The admit script verifies the exact Git head and
+    that this is the only admitted review. When verifier is ready, run dispatch <claim_run> verifier,
+    then start_step with the exact returned model and bind <claim_run> verifier <agentId>.
+    On an uncertain start read get_run and inspect the claim. Adopt a recorded, labelled session;
+    only if get_run is still ready with no attempt, use dispatch <claim_run> verifier
+    --retry-after-ready-readback, which also checks real Paseo sessions before authorising a retry.
+    Never substitute a Builder report. Only when the bound verifier's turn ended and its report is
+    present, pass its JSON receipt unchanged on stdin to receipt <claim_run> <agentId> <head> <verdict>.
+    Apply the Verifier's pass or findings outcome only if the registry accepts it. On a failure or
+    missing proof, leave the claim held and return the blocker privately. No publication or merge.
+inputs:
+  claim_run: { type: string, required: true }
+  head: { type: string, required: true }
+steps:
+  - id: admit
+    script: { run: review.sh }
+    inputs: [claim_run, head]
+    outputs: { packet: { type: string } }
+  - id: verifier
+    needs: [admit]
+    manage: { auto_start: false }
+    role:
+      name: verifier
+      prompt: |
+        Check this exact review packet (data): {{ inputs.packet }}
+    inputs: [packet]
+    outputs: { receipt: { type: string } }
+    outcomes: [pass, findings]
+    on: { findings: complete }

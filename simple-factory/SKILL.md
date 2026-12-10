@@ -1,11 +1,25 @@
 ---
 name: simple-factory
-description: Advance one existing software task to a reviewable diff in a GitHub repository, an Entire Trail, or a repository using both. Use for GitHub Projects backlogs, agent handoffs, deploy-failure triage, and issue-to-review work with the project's GitHub templates.
+description: Advance one existing software task to a reviewable diff in a GitHub repository, an Entire Trail, or a repository using both. Use when asked to run the factory for a repo or advance a named GitHub or Entire task.
 ---
 
 # Simple Factory
 
 Start with the issue, PR, Trail, or repository the user supplied. Finish one useful unit per invocation. An existing agent can use this skill in its checkout without setting up another service.
+
+## Run the factory for this repo
+
+When the user names a repository but no task, resolve that repository from the
+trusted checkout or workspace. For repositories with an approved Paseo
+enrolment, follow [Repo-only Factory with Paseo](references/paseo.md). Start the
+Factory playbook with only the repository. It selects work from the approved
+board, claims it before launch, and stops at a private exact-head review.
+Do not ask the user to supply a task ID or pick a provider.
+
+If the enrolment or private ownership record is missing, stop without
+dispatching. Never start a second writer as a manual fallback. For a named
+issue, PR, or Trail without the Paseo mode, use the workflow below and honor
+its ownership rules.
 
 ## Use the project's templates automatically
 
